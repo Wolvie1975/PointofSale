@@ -2,11 +2,19 @@ mod commands;
 
 use std::sync::Mutex;
 
+use kiosk_core::mssql::{MssqlConfig, MssqlStore};
 use kiosk_core::staff::StaffAuth;
 use kiosk_core::store::Store;
 
-/// The app's single in-memory store. Commands lock it briefly per call.
-pub struct AppState(pub Mutex<Store>);
+pub enum StoreBackend {
+    Mssql(MssqlStore),
+    #[cfg(debug_assertions)]
+    Memory(Mutex<Store>),
+    Unavailable,
+}
+
+/// The app's single store backend (SQL Server in production; optional in-memory in dev without DATABASE_URL).
+pub struct AppState(pub StoreBackend);
 
 /// Staff PIN check and session (client notes, mark paid, close app).
 pub struct StaffGate(pub Mutex<StaffAuth>);
@@ -18,14 +26,47 @@ fn staff_pin() -> Option<String> {
     std::env::var("HH_STAFF_PIN").ok().or_else(|| cfg!(debug_assertions).then(|| "0000".to_string()))
 }
 
+fn init_backend() -> StoreBackend {
+    if let Ok(database_url) = std::env::var("DATABASE_URL")
+        && !database_url.trim().is_empty()
+    {
+        let website_url =
+            std::env::var("HH_WEBSITE_URL").unwrap_or_else(|_| "https://healinghideaway.local".to_string());
+        let cfg = MssqlConfig {
+            database_url,
+            website_url,
+            allow_unpriced: cfg!(debug_assertions),
+        };
+        return match tauri::async_runtime::block_on(MssqlStore::connect(cfg)) {
+            Ok(store) => StoreBackend::Mssql(store),
+            Err(e) => {
+                eprintln!("[kiosk] Failed to initialize SQL Server pool: {e}");
+                StoreBackend::Unavailable
+            }
+        };
+    }
+
+    #[cfg(debug_assertions)]
+    {
+        eprintln!("[kiosk] DATABASE_URL not set; using in-memory POC store (dev only)");
+        let mut store = Store::seed();
+        store.add_sample_data(commands::now_central());
+        StoreBackend::Memory(Mutex::new(store))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        eprintln!("[kiosk] DATABASE_URL not set in release build");
+        StoreBackend::Unavailable
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut store = Store::seed();
-    // POC only: sample clients and notes so the staff area has something to show.
-    store.add_sample_data(chrono::Local::now().naive_local());
+    let _ = dotenvy::dotenv();
+    let backend = init_backend();
 
     tauri::Builder::default()
-        .manage(AppState(Mutex::new(store)))
+        .manage(AppState(backend))
         .manage(StaffGate(Mutex::new(StaffAuth::new(staff_pin()))))
         .invoke_handler(tauri::generate_handler![
             commands::list_services,

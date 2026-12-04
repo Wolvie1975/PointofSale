@@ -9,18 +9,23 @@
 
   type DayState = 'loading' | 'closed' | 'full' | 'open';
 
-  // Next 7 days starting tomorrow (24 h notice means today is never bookable)
-  const days = Array.from({ length: 7 }, (_, i) => daysFromToday(i + 1));
+  // Next 7 days starting today (6 h minimum notice allows same-day evening slots)
+  const days = Array.from({ length: 7 }, (_, i) => daysFromToday(i));
   let dayState = $state<Record<string, DayState>>(Object.fromEntries(days.map((d) => [d, 'loading'])));
+  let error = $state('');
 
   onMount(async () => {
-    const results = await Promise.all(days.map((d) => api.daySlots(d, flow.minutes).catch(() => [])));
-    results.forEach((slots, i) => {
-      dayState[days[i]] =
-        slots.length === 0 ? 'closed' : slots.some((s) => s.status === 'open') ? 'open' : 'full';
-    });
-    // Default to the first day that still has a time
-    if (!flow.date) flow.date = days.find((d) => dayState[d] === 'open') ?? days[0];
+    try {
+      const results = await Promise.all(days.map((d) => api.daySlots(d, flow.minutes)));
+      results.forEach((slots, i) => {
+        dayState[days[i]] =
+          slots.length === 0 ? 'closed' : slots.some((s) => s.status === 'open') ? 'open' : 'full';
+      });
+      // Default to the first day that still has a time
+      if (!flow.date) flow.date = days.find((d) => dayState[d] === 'open') ?? days[0];
+    } catch (e) {
+      error = String(e);
+    }
   });
 
   function chooseDay(iso: string) {
@@ -40,27 +45,31 @@
     <button onclick={() => (flow.screen = 'calendar')}>See full calendar ›</button>
   </div>
 
-  <div class="week" role="group" aria-label="Next 7 days">
-    {#each days as d (d)}
-      {@const on = flow.date === d}
-      <button
-        class="choice"
-        class:on
-        aria-pressed={on}
-        disabled={dayState[d] === 'closed'}
-        onclick={() => chooseDay(d)}
-      >
-        {shortWeekday(d)}
-        <span class="display num">{fromIso(d).getDate()}</span>
-        <small class="sub">{on ? '✓' : note[dayState[d]]}</small>
-      </button>
-    {/each}
-  </div>
+  {#if error}
+    <p role="alert" style="margin-top:1rem">{error}</p>
+  {:else}
+    <div class="week" role="group" aria-label="Next 7 days">
+      {#each days as d (d)}
+        {@const on = flow.date === d}
+        <button
+          class="choice"
+          class:on
+          aria-pressed={on}
+          disabled={dayState[d] === 'closed'}
+          onclick={() => chooseDay(d)}
+        >
+          {shortWeekday(d)}
+          <span class="display num">{fromIso(d).getDate()}</span>
+          <small class="sub">{on ? '✓' : note[dayState[d]]}</small>
+        </button>
+      {/each}
+    </div>
 
-  {#if flow.date}
-    <h2 class="day-title">{longDate(flow.date)}</h2>
+    {#if flow.date}
+      <h2 class="day-title">{longDate(flow.date)}</h2>
+    {/if}
+    <SlotPicker />
   {/if}
-  <SlotPicker />
 </main>
 <StepFooter
   nextLabel="Continue to your details"

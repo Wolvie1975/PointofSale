@@ -19,6 +19,16 @@ pub enum StoreError {
     EmptyNote,
     #[error("The note is too long (limit {limit} characters).")]
     NoteTooLong { limit: usize },
+    #[error("This service is not available for booking right now.")]
+    PriceNotSet,
+    #[error("Please enter both your phone number and email address.")]
+    ContactRequired,
+    #[error("Invalid payment amount.")]
+    InvalidPayment,
+    #[error("Can't connect right now")]
+    DatabaseUnavailable,
+    #[error("Something went wrong. Please ask staff for help.")]
+    DatabaseError,
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;

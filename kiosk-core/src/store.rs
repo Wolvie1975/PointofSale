@@ -36,7 +36,7 @@ impl Store {
             description: desc.into(),
             options: opts
                 .iter()
-                .map(|&(minutes, price_cents)| ServiceOption { minutes, price_cents })
+                .map(|&(minutes, price_cents)| ServiceOption { minutes, price_cents: Some(price_cents) })
                 .collect(),
         };
         Self {
@@ -108,13 +108,21 @@ impl Store {
                 service_id,
                 minutes,
                 start: date.and_time(time),
-                price_cents,
+                price_cents: price_cents.unwrap_or(0),
                 client_id,
                 payment: PaymentStatus::Unpaid,
                 paid_at: None,
             },
         );
-        Ok(BookingConfirmation { id, service_name, minutes, date, start_label: slot.label, price_cents })
+        Ok(BookingConfirmation {
+            id,
+            service_name,
+            minutes,
+            date,
+            start_label: slot.label,
+            price_cents,
+            appointment_url: None,
+        })
     }
 
     /// Staff action after taking payment on the mobile device.
@@ -210,7 +218,7 @@ impl Store {
                 service_name: self.service_name(b.service_id),
                 minutes: b.minutes,
                 start: b.start,
-                price_cents: b.price_cents,
+                price_cents: Some(b.price_cents),
                 payment: b.payment,
                 paid_at: b.paid_at,
             })
@@ -320,7 +328,7 @@ impl Store {
                 .iter()
                 .find(|s| s.id == service_id)
                 .and_then(|s| s.options.iter().find(|o| o.minutes == minutes))
-                .map_or(0, |o| o.price_cents);
+                .map_or(0, |o| o.price_cents.unwrap_or(0));
             let id = Uuid::new_v4();
             self.bookings.insert(id, Booking {
                 id,

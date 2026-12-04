@@ -10,6 +10,7 @@
 pub mod availability;
 pub mod domain;
 pub mod error;
+pub mod mssql;
 pub mod staff;
 pub mod store;
 

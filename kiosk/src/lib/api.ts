@@ -5,13 +5,14 @@ export type SlotStatus = 'open' | 'unavailable';
 export type DayStatus = 'past' | 'closed' | 'open' | 'limited' | 'full';
 export type Minutes = 30 | 60 | 90;
 
-export interface ServiceOption { minutes: Minutes; priceCents: number }
+export interface ServiceOption { minutes: Minutes; priceCents: number | null }
 export interface Service { id: number; name: string; description: string; options: ServiceOption[] }
 export interface Slot { start: string; label: string; status: SlotStatus }
 export interface DayAvailability { date: string; status: DayStatus }
 export interface ClientDetails { name: string; phone: string; email: string }
 export interface BookingConfirmation {
-  id: string; serviceName: string; minutes: Minutes; date: string; startLabel: string; priceCents: number;
+  id: string; serviceName: string; minutes: Minutes; date: string; startLabel: string;
+  priceCents: number | null; appointmentUrl: string | null;
 }
 
 // Staff-only types. Times are local 'YYYY-MM-DDTHH:MM:SS' (chrono NaiveDateTime).
@@ -19,7 +20,7 @@ export type PaymentStatus = 'unpaid' | 'paid';
 export interface Client { id: string; name: string; phone: string; email: string }
 export interface Note { id: string; clientId: string; text: string; createdAt: string; editedAt: string | null }
 export interface BookingView {
-  id: string; serviceName: string; minutes: Minutes; start: string; priceCents: number;
+  id: string; serviceName: string; minutes: Minutes; start: string; priceCents: number | null;
   payment: PaymentStatus; paidAt: string | null;
 }
 export interface ClientSummary {
@@ -58,4 +59,5 @@ export const staffApi = {
 
 export const isSignedOutError = (e: unknown) => String(e).startsWith('Staff session ended');
 
-export const formatPrice = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+export const formatPrice = (cents: number | null) =>
+  cents === null ? '[PRICE]' : `$${(cents / 100).toFixed(2)}`;

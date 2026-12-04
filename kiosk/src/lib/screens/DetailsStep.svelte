@@ -19,12 +19,21 @@
 
   const name = $derived(flow.client.name.trim());
   const phone = $derived(flow.client.phone.trim());
+  const phoneDigits = $derived(phone.replace(/\D/g, ''));
+  const phoneOk = $derived(phoneDigits.length >= 7);
   const email = $derived(flow.client.email.trim());
-  const emailOk = $derived(email === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
-  // PLACEHOLDER rule: name plus a phone or email. Adjust to what Lindsey needs.
-  const ready = $derived(name !== '' && (phone !== '' || email !== '') && emailOk);
+  const emailOk = $derived(email !== '' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+  const ready = $derived(name !== '' && phoneOk && emailOk);
   const hint = $derived(
-    !name ? 'Add your name' : !phone && !email ? 'Add a phone or email' : !emailOk ? 'Check the email address' : '',
+    !name
+      ? 'Add your name'
+      : !phoneOk
+        ? 'Add a valid phone number'
+        : !email
+          ? 'Add your email address'
+          : !emailOk
+            ? 'Check the email address'
+            : '',
   );
 
   async function confirm() {

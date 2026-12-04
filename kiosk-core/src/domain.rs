@@ -6,7 +6,7 @@ use uuid::Uuid;
 #[serde(rename_all = "camelCase")]
 pub struct ServiceOption {
     pub minutes: u32, // 30, 60 or 90
-    pub price_cents: i64,
+    pub price_cents: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -89,7 +89,8 @@ pub struct BookingConfirmation {
     pub minutes: u32,
     pub date: NaiveDate,
     pub start_label: String, // "4:00 PM"
-    pub price_cents: i64,
+    pub price_cents: Option<i64>,
+    pub appointment_url: Option<String>,
 }
 
 // ---- Staff-only types. Never returned by a client-facing command. ----
@@ -123,7 +124,7 @@ pub struct BookingView {
     pub service_name: String,
     pub minutes: u32,
     pub start: NaiveDateTime,
-    pub price_cents: i64,
+    pub price_cents: Option<i64>,
     pub payment: PaymentStatus,
     pub paid_at: Option<NaiveDateTime>,
 }

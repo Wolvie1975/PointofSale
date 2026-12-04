@@ -6,22 +6,29 @@
   import StepFooter from '$lib/components/StepFooter.svelte';
   import SlotPicker from '$lib/components/SlotPicker.svelte';
 
-  // Start on the month of the chosen day, or of tomorrow
-  const first = fromIso(flow.date || daysFromToday(1));
-  const earliest = fromIso(daysFromToday(1));
+  // Start on the month of the chosen day, or of today
+  const first = fromIso(flow.date || daysFromToday(0));
+  const earliest = fromIso(daysFromToday(0));
   let year = $state(first.getFullYear());
   let month = $state(first.getMonth() + 1); // 1–12
 
   let days = $state<DayAvailability[] | null>(null);
+  let error = $state('');
   let request = 0;
 
   $effect(() => {
     const [y, m, minutes] = [year, month, flow.minutes];
     const mine = ++request;
     days = null;
-    api.monthDays(y, m, minutes).then((d) => {
-      if (mine === request) days = d;
-    });
+    error = '';
+    api
+      .monthDays(y, m, minutes)
+      .then((d) => {
+        if (mine === request) days = d;
+      })
+      .catch((e) => {
+        if (mine === request) error = String(e);
+      });
   });
 
   const atEarliest = $derived(year === earliest.getFullYear() && month === earliest.getMonth() + 1);
@@ -61,7 +68,9 @@
         {#each ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as w (w)}
           <span class="dow muted" aria-hidden="true">{w}</span>
         {/each}
-        {#if days}
+        {#if error}
+          <p role="alert" style="grid-column:1 / -1">{error}</p>
+        {:else if days}
           {#each Array(lead) as _, i (i)}<span></span>{/each}
           {#each days as d (d.date)}
             {@const on = flow.date === d.date}
