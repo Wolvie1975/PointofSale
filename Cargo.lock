@@ -1846,6 +1846,7 @@ dependencies = [
  "bb8",
  "chrono",
  "chrono-tz",
+ "dotenvy",
  "rand",
  "serde",
  "serde_json",

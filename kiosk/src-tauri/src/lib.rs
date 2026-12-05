@@ -73,6 +73,7 @@ pub fn run() {
             commands::day_slots,
             commands::month_days,
             commands::create_booking,
+            commands::find_checkout_visit,
             commands::staff_pin_configured,
             commands::staff_sign_in,
             commands::staff_sign_out,
@@ -83,6 +84,13 @@ pub fn run() {
             commands::staff_edit_note,
             commands::staff_delete_note,
             commands::staff_mark_paid,
+            commands::staff_bookings,
+            commands::staff_to_record,
+            commands::staff_blocks,
+            commands::staff_block_overlaps,
+            commands::staff_add_block,
+            commands::staff_delete_block,
+            commands::staff_schedule,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Healing Hideaway kiosk");

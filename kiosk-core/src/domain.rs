@@ -151,3 +151,82 @@ pub struct ClientRecord {
     pub bookings: Vec<BookingView>, // newest first
     pub notes: Vec<Note>,           // newest first
 }
+
+/// Client-facing Check Out summary (first name, treatment, length, time, amount due).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutVisit {
+    pub booking_id: Uuid,
+    pub first_name: String,
+    pub service_name: String,
+    pub minutes: u32,
+    pub start_label: String,
+    pub price_cents: Option<i64>,
+}
+
+/// Staff Today / Calendar booking row from `hh.v_booking_staff`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffBooking {
+    pub id: Uuid,
+    pub client_id: Uuid,
+    pub client_name: String,
+    pub service_name: String,
+    pub minutes: u32,
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+    pub price_cents: Option<i64>,
+    pub status: String,
+    pub source: String,
+    pub payment: PaymentStatus,
+    pub paid_cents: Option<i64>,
+    pub tip_cents: Option<i64>,
+    pub total_cents: Option<i64>,
+    pub paid_at: Option<NaiveDateTime>,
+}
+
+/// Unpaid booking waiting to be recorded from `hh.v_to_record`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToRecordBooking {
+    pub id: Uuid,
+    pub client_id: Uuid,
+    pub client_name: String,
+    pub service_name: String,
+    pub minutes: u32,
+    pub start: NaiveDateTime,
+    pub price_cents: Option<i64>,
+}
+
+/// Personal / time-off block from `hh.time_block`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeBlock {
+    pub id: Uuid,
+    pub starts_at: NaiveDateTime,
+    pub ends_at: NaiveDateTime,
+    pub all_day: bool,
+    pub reason: String,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeeklyHourRow {
+    pub iso_weekday: u8,
+    pub day_name: String,
+    pub opens_at: String,
+    pub closes_at: String,
+    pub lunch_start: Option<String>,
+    pub lunch_end: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleInfo {
+    pub hours: Vec<WeeklyHourRow>,
+    pub buffer_minutes: i16,
+    pub step_minutes: i16,
+    pub min_notice_minutes: i32,
+    pub max_advance_days: i16,
+}

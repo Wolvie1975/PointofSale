@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { flow, isStaffScreen, resetFlow } from '$lib/flow.svelte';
+  import { backFrom, flow, isStaffScreen, resetFlow } from '$lib/flow.svelte';
   import TextSizePicker from './TextSizePicker.svelte';
 
   /** `step` is for the booking steps; staff screens pass only `label`. */
   let { step, label }: { step?: number; label?: string } = $props();
 
   const staff = $derived(isStaffScreen(flow.screen));
+  const back = $derived(backFrom[flow.screen]);
 
   function openStaff() {
     flow.textSizeOpen = false;
@@ -26,6 +27,12 @@
 
   <span class="actions">
     {#if staff}
+      {#if back}
+        <button class="ghost" onclick={() => (flow.screen = back)}>← Back</button>
+        {#if back !== 'staff'}
+          <button class="ghost" onclick={() => (flow.screen = 'staff')}>Staff home</button>
+        {/if}
+      {/if}
       <button class="ghost" onclick={resetFlow}>Sign out</button>
     {:else}
       {#if flow.screen !== 'home'}

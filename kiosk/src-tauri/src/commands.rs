@@ -9,7 +9,8 @@ use chrono::{NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::America;
 use kiosk_core::StoreError;
 use kiosk_core::domain::{
-    BookingConfirmation, ClientDetails, ClientRecord, ClientSummary, DayAvailability, Note, Service, Slot,
+    BookingConfirmation, CheckoutVisit, ClientDetails, ClientRecord, ClientSummary, DayAvailability, Note,
+    ScheduleInfo, Service, Slot, StaffBooking, TimeBlock, ToRecordBooking,
 };
 use tauri::{AppHandle, State};
 use uuid::Uuid;
@@ -83,6 +84,21 @@ pub async fn create_booking(
             .unwrap()
             .create_booking(service_id, minutes, date, &start, client, now)
             .map_err(|e| e.to_string()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+/// Client-facing Check Out lookup for today's active visit.
+#[tauri::command]
+pub async fn find_checkout_visit(
+    state: State<'_, AppState>,
+    contact: String,
+) -> Result<Option<CheckoutVisit>, String> {
+    let now = now_central();
+    match &state.0 {
+        StoreBackend::Mssql(db) => db.find_checkout_visit(&contact, now).await.map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Ok(None),
         StoreBackend::Unavailable => Err(unavailable_err()),
     }
 }
@@ -225,6 +241,130 @@ pub async fn staff_mark_paid(
         }
         #[cfg(debug_assertions)]
         StoreBackend::Memory(m) => m.lock().unwrap().mark_paid(booking_id, now).map_err(|e| e.to_string()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+#[tauri::command]
+pub async fn staff_bookings(
+    state: State<'_, AppState>,
+    gate: State<'_, StaffGate>,
+    token: String,
+    from_date: NaiveDate,
+    to_date: NaiveDate,
+) -> Result<Vec<StaffBooking>, String> {
+    authorize(&gate, &token)?;
+    match &state.0 {
+        StoreBackend::Mssql(db) => db.staff_bookings(from_date, to_date).await.map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Ok(Vec::new()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+#[tauri::command]
+pub async fn staff_to_record(
+    state: State<'_, AppState>,
+    gate: State<'_, StaffGate>,
+    token: String,
+) -> Result<Vec<ToRecordBooking>, String> {
+    authorize(&gate, &token)?;
+    match &state.0 {
+        StoreBackend::Mssql(db) => db.staff_to_record().await.map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Ok(Vec::new()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+#[tauri::command]
+pub async fn staff_blocks(
+    state: State<'_, AppState>,
+    gate: State<'_, StaffGate>,
+    token: String,
+    from_date: NaiveDate,
+) -> Result<Vec<TimeBlock>, String> {
+    authorize(&gate, &token)?;
+    match &state.0 {
+        StoreBackend::Mssql(db) => db.staff_blocks(from_date).await.map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Ok(Vec::new()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+#[tauri::command]
+pub async fn staff_block_overlaps(
+    state: State<'_, AppState>,
+    gate: State<'_, StaffGate>,
+    token: String,
+    starts_at: NaiveDateTime,
+    ends_at: NaiveDateTime,
+) -> Result<Vec<StaffBooking>, String> {
+    authorize(&gate, &token)?;
+    match &state.0 {
+        StoreBackend::Mssql(db) => db
+            .staff_block_overlaps(starts_at, ends_at)
+            .await
+            .map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Ok(Vec::new()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn staff_add_block(
+    state: State<'_, AppState>,
+    gate: State<'_, StaffGate>,
+    token: String,
+    starts_at: NaiveDateTime,
+    ends_at: NaiveDateTime,
+    all_day: bool,
+    reason: String,
+    note: String,
+) -> Result<TimeBlock, String> {
+    authorize(&gate, &token)?;
+    let now = now_central();
+    match &state.0 {
+        StoreBackend::Mssql(db) => db
+            .staff_add_block(starts_at, ends_at, all_day, &reason, &note, now)
+            .await
+            .map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Err("Time blocks require SQL Server".into()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+#[tauri::command]
+pub async fn staff_delete_block(
+    state: State<'_, AppState>,
+    gate: State<'_, StaffGate>,
+    token: String,
+    block_id: Uuid,
+) -> Result<(), String> {
+    authorize(&gate, &token)?;
+    match &state.0 {
+        StoreBackend::Mssql(db) => db.staff_delete_block(block_id).await.map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Err("Time blocks require SQL Server".into()),
+        StoreBackend::Unavailable => Err(unavailable_err()),
+    }
+}
+
+#[tauri::command]
+pub async fn staff_schedule(
+    state: State<'_, AppState>,
+    gate: State<'_, StaffGate>,
+    token: String,
+) -> Result<ScheduleInfo, String> {
+    authorize(&gate, &token)?;
+    match &state.0 {
+        StoreBackend::Mssql(db) => db.staff_schedule().await.map_err(|e| e.to_string()),
+        #[cfg(debug_assertions)]
+        StoreBackend::Memory(_) => Err("Schedule requires SQL Server".into()),
         StoreBackend::Unavailable => Err(unavailable_err()),
     }
 }

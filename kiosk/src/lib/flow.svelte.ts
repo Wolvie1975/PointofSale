@@ -1,8 +1,21 @@
-import { staffApi, type BookingConfirmation, type ClientDetails, type Minutes } from './api';
+import { staffApi, type BookingConfirmation, type CheckoutVisit, type ClientDetails, type Minutes } from './api';
 
 export type Screen =
-  | 'home' | 'service' | 'time' | 'calendar' | 'details' | 'done'
-  | 'staff' | 'staffClients' | 'staffClient';
+  | 'home'
+  | 'service'
+  | 'time'
+  | 'calendar'
+  | 'details'
+  | 'done'
+  | 'checkoutFind'
+  | 'checkoutVisit'
+  | 'staff'
+  | 'staffToday'
+  | 'staffToRecord'
+  | 'staffClients'
+  | 'staffClient'
+  | 'staffBlocks'
+  | 'staffSchedule';
 export type TextSize = 'small' | 'medium' | 'large';
 /** On-screen keyboard layout, or null when hidden. */
 export type KeyboardMode = 'text' | 'phone' | null;
@@ -24,6 +37,8 @@ function initial() {
     startLabel: '', // '4:00 PM'
     client: { name: '', phone: '', email: '' } as ClientDetails,
     confirmation: null as BookingConfirmation | null, // set when the booking is created
+    // Check Out
+    checkoutVisit: null as CheckoutVisit | null,
     // Staff
     staffToken: null as string | null, // from staffApi.signIn; every staff call needs it
     staffClientId: null as string | null,
@@ -46,8 +61,14 @@ export const backFrom: Partial<Record<Screen, Screen>> = {
   time: 'service',
   calendar: 'time',
   details: 'time',
+  checkoutFind: 'home',
+  checkoutVisit: 'checkoutFind',
+  staffToday: 'staff',
+  staffToRecord: 'staff',
   staffClients: 'staff',
   staffClient: 'staffClients',
+  staffBlocks: 'staff',
+  staffSchedule: 'staff',
 };
 
 $effect.root(() => {

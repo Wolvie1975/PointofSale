@@ -9,9 +9,15 @@
   import CalendarStep from '$lib/screens/CalendarStep.svelte';
   import DetailsStep from '$lib/screens/DetailsStep.svelte';
   import DoneStep from '$lib/screens/DoneStep.svelte';
+  import CheckoutFind from '$lib/screens/CheckoutFind.svelte';
+  import CheckoutVisit from '$lib/screens/CheckoutVisit.svelte';
   import StaffMenu from '$lib/screens/StaffMenu.svelte';
+  import StaffToday from '$lib/screens/StaffToday.svelte';
+  import StaffToRecord from '$lib/screens/StaffToRecord.svelte';
   import StaffClients from '$lib/screens/StaffClients.svelte';
   import StaffClient from '$lib/screens/StaffClient.svelte';
+  import StaffBlocks from '$lib/screens/StaffBlocks.svelte';
+  import StaffSchedule from '$lib/screens/StaffSchedule.svelte';
   import Keyboard from '$lib/components/Keyboard.svelte';
   import StaffSignIn from '$lib/components/StaffSignIn.svelte';
 
@@ -87,9 +93,15 @@
   {:else if flow.screen === 'calendar'}<CalendarStep />
   {:else if flow.screen === 'details'}<DetailsStep />
   {:else if flow.screen === 'done'}<DoneStep />
+  {:else if flow.screen === 'checkoutFind'}<CheckoutFind />
+  {:else if flow.screen === 'checkoutVisit'}<CheckoutVisit />
   {:else if flow.screen === 'staff'}<StaffMenu />
+  {:else if flow.screen === 'staffToday'}<StaffToday />
+  {:else if flow.screen === 'staffToRecord'}<StaffToRecord />
   {:else if flow.screen === 'staffClients'}<StaffClients />
   {:else if flow.screen === 'staffClient'}<StaffClient />
+  {:else if flow.screen === 'staffBlocks'}<StaffBlocks />
+  {:else if flow.screen === 'staffSchedule'}<StaffSchedule />
   {/if}
   <Keyboard />
   {#if flow.staffSignInOpen}<StaffSignIn />{/if}

@@ -20,4 +20,5 @@ tokio-util = { version = "0.7", features = ["compat"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
+dotenvy = "0.15"
 serde_json = "1"

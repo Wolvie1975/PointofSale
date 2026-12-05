@@ -29,6 +29,69 @@ export interface ClientSummary {
 }
 export interface ClientRecord { client: Client; bookings: BookingView[]; notes: Note[] }
 
+export interface CheckoutVisit {
+  bookingId: string;
+  firstName: string;
+  serviceName: string;
+  minutes: Minutes;
+  startLabel: string;
+  priceCents: number | null;
+}
+
+export interface StaffBooking {
+  id: string;
+  clientId: string;
+  clientName: string;
+  serviceName: string;
+  minutes: Minutes;
+  start: string;
+  end: string;
+  priceCents: number | null;
+  status: string;
+  source: string;
+  payment: PaymentStatus;
+  paidCents: number | null;
+  tipCents: number | null;
+  totalCents: number | null;
+  paidAt: string | null;
+}
+
+export interface ToRecordBooking {
+  id: string;
+  clientId: string;
+  clientName: string;
+  serviceName: string;
+  minutes: Minutes;
+  start: string;
+  priceCents: number | null;
+}
+
+export interface TimeBlock {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  allDay: boolean;
+  reason: string;
+  note: string;
+}
+
+export interface WeeklyHourRow {
+  isoWeekday: number;
+  dayName: string;
+  opensAt: string;
+  closesAt: string;
+  lunchStart: string | null;
+  lunchEnd: string | null;
+}
+
+export interface ScheduleInfo {
+  hours: WeeklyHourRow[];
+  bufferMinutes: number;
+  stepMinutes: number;
+  minNoticeMinutes: number;
+  maxAdvanceDays: number;
+}
+
 // Tauri maps camelCase argument keys to the Rust snake_case parameter names.
 // Failed calls reject with the client-facing message from kiosk-core's BookingError.
 export const api = {
@@ -38,6 +101,7 @@ export const api = {
     invoke<DayAvailability[]>('month_days', { year, month, minutes }),
   createBooking: (serviceId: number, minutes: Minutes, date: string, start: string, client: ClientDetails) =>
     invoke<BookingConfirmation>('create_booking', { serviceId, minutes, date, start, client }),
+  findCheckoutVisit: (contact: string) => invoke<CheckoutVisit | null>('find_checkout_visit', { contact }),
 };
 
 // Staff only. The PIN is checked in Rust; signing in returns a token that every
@@ -54,7 +118,18 @@ export const staffApi = {
     invoke<Note>('staff_add_note', { token, clientId, text }),
   editNote: (token: string, noteId: string, text: string) => invoke<Note>('staff_edit_note', { token, noteId, text }),
   deleteNote: (token: string, noteId: string) => invoke<void>('staff_delete_note', { token, noteId }),
-  markPaid: (token: string, bookingId: string) => invoke<void>('staff_mark_paid', { token, bookingId }),
+  markPaid: (token: string, bookingId: string, paidCents?: number, tipCents?: number) =>
+    invoke<void>('staff_mark_paid', { token, bookingId, paidCents: paidCents ?? null, tipCents: tipCents ?? null }),
+  bookings: (token: string, fromDate: string, toDate: string) =>
+    invoke<StaffBooking[]>('staff_bookings', { token, fromDate, toDate }),
+  toRecord: (token: string) => invoke<ToRecordBooking[]>('staff_to_record', { token }),
+  blocks: (token: string, fromDate: string) => invoke<TimeBlock[]>('staff_blocks', { token, fromDate }),
+  blockOverlaps: (token: string, startsAt: string, endsAt: string) =>
+    invoke<StaffBooking[]>('staff_block_overlaps', { token, startsAt, endsAt }),
+  addBlock: (token: string, startsAt: string, endsAt: string, allDay: boolean, reason: string, note: string) =>
+    invoke<TimeBlock>('staff_add_block', { token, startsAt, endsAt, allDay, reason, note }),
+  deleteBlock: (token: string, blockId: string) => invoke<void>('staff_delete_block', { token, blockId }),
+  schedule: (token: string) => invoke<ScheduleInfo>('staff_schedule', { token }),
 };
 
 export const isSignedOutError = (e: unknown) => String(e).startsWith('Staff session ended');

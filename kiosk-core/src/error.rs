@@ -25,6 +25,10 @@ pub enum StoreError {
     ContactRequired,
     #[error("Invalid payment amount.")]
     InvalidPayment,
+    #[error("End time must be after start time.")]
+    InvalidBlock,
+    #[error("Unknown time block")]
+    UnknownBlock,
     #[error("Can't connect right now")]
     DatabaseUnavailable,
     #[error("Something went wrong. Please ask staff for help.")]

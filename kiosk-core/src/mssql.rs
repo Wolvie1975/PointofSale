@@ -13,8 +13,9 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use uuid::Uuid;
 
 use crate::domain::{
-    BookingConfirmation, BookingView, Client, ClientDetails, ClientRecord, ClientSummary, DayAvailability,
-    DayStatus, Note, PaymentStatus, Service, ServiceOption, Slot, SlotStatus,
+    BookingConfirmation, BookingView, CheckoutVisit, Client, ClientDetails, ClientRecord, ClientSummary,
+    DayAvailability, DayStatus, Note, PaymentStatus, ScheduleInfo, Service, ServiceOption, Slot, SlotStatus,
+    StaffBooking, TimeBlock, ToRecordBooking, WeeklyHourRow,
 };
 use crate::error::{Result, StoreError};
 use crate::store::NOTE_LIMIT;
@@ -64,14 +65,20 @@ pub struct MssqlConfig {
 
 impl MssqlStore {
     pub async fn connect(cfg: MssqlConfig) -> Result<Self> {
-        let config = Config::from_ado_string(&cfg.database_url).map_err(|_| StoreError::DatabaseUnavailable)?;
+        let config = Config::from_ado_string(&cfg.database_url).map_err(|e| {
+            eprintln!("[mssql] invalid DATABASE_URL: {e}");
+            StoreError::DatabaseUnavailable
+        })?;
         let manager = TiberiusManager { config };
         let pool = Pool::builder()
             .max_size(8)
             .connection_timeout(Duration::from_secs(5))
             .build(manager)
             .await
-            .map_err(|_| StoreError::DatabaseUnavailable)?;
+            .map_err(|e| {
+                eprintln!("[mssql] pool build error: {e}");
+                StoreError::DatabaseUnavailable
+            })?;
 
         // Verify connectivity eagerly? No — if SQL Server is temporarily down at
         // boot, the pool will retry on each request and surface DatabaseUnavailable.
@@ -314,24 +321,23 @@ impl MssqlStore {
 
     // ---- Staff area ----
 
-    pub async fn list_clients(&self, query: &str, now: NaiveDateTime) -> Result<Vec<ClientSummary>> {
+    pub async fn list_clients(&self, query: &str, _now: NaiveDateTime) -> Result<Vec<ClientSummary>> {
         let mut conn = self.conn().await?;
         let q = query.trim();
         let q_like = format!("%{q}%");
         let q_digits: String = q.chars().filter(char::is_ascii_digit).collect();
         let q_digits_like = format!("%{q_digits}%");
-        let now_tz = to_central_offset(now);
 
         let rows = conn
             .query(
-                "SELECT client_id, name, phone_digits, email, booking_count, unpaid_count, note_count, next_visit_at \
+                "SELECT client_id, full_name, phone_digits, email, booking_count, unpaid_count, note_count, next_visit \
                  FROM hh.v_client_summary \
                  WHERE @P1 = '' \
-                    OR name LIKE @P2 \
+                    OR full_name LIKE @P2 \
                     OR email LIKE @P2 \
                     OR (@P3 <> '' AND phone_digits LIKE @P4) \
-                 ORDER BY name",
-                &[&q, &q_like.as_str(), &q_digits.as_str(), &q_digits_like.as_str(), &now_tz],
+                 ORDER BY full_name",
+                &[&q, &q_like.as_str(), &q_digits.as_str(), &q_digits_like.as_str()],
             )
             .await
             .map_err(map_tiberius_err)?
@@ -344,13 +350,13 @@ impl MssqlStore {
             let Some(id) = row.get::<Uuid, _>("client_id") else { continue };
             out.push(ClientSummary {
                 id,
-                name: row.get::<&str, _>("name").unwrap_or_default().to_string(),
+                name: row.get::<&str, _>("full_name").unwrap_or_default().to_string(),
                 phone: row.get::<&str, _>("phone_digits").unwrap_or_default().to_string(),
                 email: row.get::<&str, _>("email").unwrap_or_default().to_string(),
                 bookings: row.get::<i32, _>("booking_count").unwrap_or(0).max(0) as usize,
                 unpaid: row.get::<i32, _>("unpaid_count").unwrap_or(0).max(0) as usize,
                 notes: row.get::<i32, _>("note_count").unwrap_or(0).max(0) as usize,
-                next_visit: row.get::<DateTime<FixedOffset>, _>("next_visit_at").map(from_central_offset),
+                next_visit: row.get::<DateTime<FixedOffset>, _>("next_visit").map(from_central_offset),
             });
         }
         Ok(out)
@@ -360,7 +366,7 @@ impl MssqlStore {
         let mut conn = self.conn().await?;
         let client_row = conn
             .query(
-                "SELECT client_id, name, phone_digits, email FROM hh.client WHERE client_id = @P1",
+                "SELECT client_id, full_name, phone_digits, email FROM hh.client WHERE client_id = @P1",
                 &[&client_id],
             )
             .await
@@ -374,14 +380,14 @@ impl MssqlStore {
 
         let client = Client {
             id: client_id,
-            name: client_row.get::<&str, _>("name").unwrap_or_default().to_string(),
+            name: client_row.get::<&str, _>("full_name").unwrap_or_default().to_string(),
             phone: client_row.get::<&str, _>("phone_digits").unwrap_or_default().to_string(),
             email: client_row.get::<&str, _>("email").unwrap_or_default().to_string(),
         };
 
         let booking_rows = conn
             .query(
-                "SELECT booking_id, service_name, minutes, starts_at, price_cents, payment_status, paid_at \
+                "SELECT booking_id, service_name, minutes, starts_at, price_cents, payment_state, paid_at \
                  FROM hh.v_booking_staff WHERE client_id = @P1 ORDER BY starts_at DESC",
                 &[&client_id],
             )
@@ -395,7 +401,7 @@ impl MssqlStore {
         for row in booking_rows {
             let Some(id) = row.get::<Uuid, _>("booking_id") else { continue };
             let Some(starts_at) = row.get::<DateTime<FixedOffset>, _>("starts_at") else { continue };
-            let pay_str = row.get::<&str, _>("payment_status").unwrap_or("Unpaid");
+            let pay_str = row.get::<&str, _>("payment_state").unwrap_or("Unpaid");
             let payment = if pay_str.eq_ignore_ascii_case("Paid") {
                 PaymentStatus::Paid
             } else {
@@ -414,7 +420,7 @@ impl MssqlStore {
 
         let note_rows = conn
             .query(
-                "SELECT note_id, client_id, note_text, created_at, updated_at \
+                "SELECT note_id, client_id, body, created_at, edited_at \
                  FROM hh.client_note WHERE client_id = @P1 ORDER BY created_at DESC",
                 &[&client_id],
             )
@@ -440,8 +446,8 @@ impl MssqlStore {
 
         let row = conn
             .query(
-                "INSERT INTO hh.client_note (note_id, client_id, note_text, created_at) \
-                 OUTPUT INSERTED.note_id, INSERTED.client_id, INSERTED.note_text, INSERTED.created_at, INSERTED.updated_at \
+                "INSERT INTO hh.client_note (note_id, client_id, body, created_at) \
+                 OUTPUT INSERTED.note_id, INSERTED.client_id, INSERTED.body, INSERTED.created_at, INSERTED.edited_at \
                  VALUES (@P1, @P2, @P3, @P4)",
                 &[&note_id, &client_id, &text.as_str(), &now_tz],
             )
@@ -464,8 +470,8 @@ impl MssqlStore {
 
         let row = conn
             .query(
-                "UPDATE hh.client_note SET note_text = @P2, updated_at = @P3 \
-                 OUTPUT INSERTED.note_id, INSERTED.client_id, INSERTED.note_text, INSERTED.created_at, INSERTED.updated_at \
+                "UPDATE hh.client_note SET body = @P2, edited_at = @P3 \
+                 OUTPUT INSERTED.note_id, INSERTED.client_id, INSERTED.body, INSERTED.created_at, INSERTED.edited_at \
                  WHERE note_id = @P1",
                 &[&note_id, &text.as_str(), &now_tz],
             )
@@ -529,6 +535,293 @@ impl MssqlStore {
         }
     }
 
+    // ---- Kiosk Check Out (CO1-Find, CO2-Visit) ----
+
+    pub async fn find_checkout_visit(&self, contact: &str, now: NaiveDateTime) -> Result<Option<CheckoutVisit>> {
+        let trimmed = contact.trim();
+        let phone_digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
+        let phone_key = if phone_digits.len() >= 7 { phone_digits } else { String::new() };
+        let email_key = if trimmed.contains('@') { trimmed.to_lowercase() } else { String::new() };
+        if phone_key.is_empty() && email_key.is_empty() {
+            return Ok(None);
+        }
+
+        let today = now.date();
+        let mut conn = self.conn().await?;
+        let row = conn
+            .query(
+                "SELECT TOP 1 b.booking_id, c.full_name, b.service_name, b.minutes, b.starts_at, b.price_cents \
+                 FROM hh.booking b \
+                 JOIN hh.client c ON c.client_id = b.client_id \
+                 WHERE b.status = 'Booked' \
+                   AND CAST(b.starts_at AS DATE) = @P1 \
+                   AND ((@P2 <> '' AND c.phone_digits = @P2) OR (@P3 <> '' AND LOWER(c.email) = @P3)) \
+                 ORDER BY b.starts_at ASC",
+                &[&today, &phone_key.as_str(), &email_key.as_str()],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?
+            .into_iter()
+            .next();
+
+        let Some(row) = row else { return Ok(None) };
+        let booking_id = row.get::<Uuid, _>("booking_id").ok_or(StoreError::DatabaseError)?;
+        let full_name = row.get::<&str, _>("full_name").unwrap_or_default();
+        let first_name = full_name.split_whitespace().next().unwrap_or("Guest").to_string();
+        let service_name = row.get::<&str, _>("service_name").unwrap_or_default().to_string();
+        let minutes = row.get::<i16, _>("minutes").unwrap_or_default() as u32;
+        let starts_at = row
+            .get::<DateTime<FixedOffset>, _>("starts_at")
+            .map(from_central_offset)
+            .ok_or(StoreError::DatabaseError)?;
+        let price_cents = row.get::<i64, _>("price_cents");
+
+        Ok(Some(CheckoutVisit {
+            booking_id,
+            first_name,
+            service_name,
+            minutes,
+            start_label: starts_at.format("%-I:%M %p").to_string(),
+            price_cents,
+        }))
+    }
+
+    // ---- Staff: Today / Calendar, To Record, Blocks, Schedule ----
+
+    pub async fn staff_bookings(&self, from_date: NaiveDate, to_date: NaiveDate) -> Result<Vec<StaffBooking>> {
+        let mut conn = self.conn().await?;
+        let rows = conn
+            .query(
+                "SELECT booking_id, client_id, full_name, service_name, minutes, starts_at, ends_at, \
+                        price_cents, status, source, payment_state, paid_cents, tip_cents, total_cents, paid_at \
+                 FROM hh.v_booking_staff \
+                 WHERE CAST(starts_at AS DATE) BETWEEN @P1 AND @P2 \
+                 ORDER BY starts_at ASC",
+                &[&from_date, &to_date],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?;
+
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row_to_staff_booking(&row)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn staff_to_record(&self) -> Result<Vec<ToRecordBooking>> {
+        let mut conn = self.conn().await?;
+        let rows = conn
+            .query(
+                "SELECT booking_id, client_id, full_name, service_name, minutes, starts_at, price_cents \
+                 FROM hh.v_to_record \
+                 ORDER BY starts_at DESC",
+                &[],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?;
+
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Some(id) = row.get::<Uuid, _>("booking_id") else { continue };
+            let Some(client_id) = row.get::<Uuid, _>("client_id") else { continue };
+            let Some(starts_at) = row.get::<DateTime<FixedOffset>, _>("starts_at") else { continue };
+            out.push(ToRecordBooking {
+                id,
+                client_id,
+                client_name: row.get::<&str, _>("full_name").unwrap_or_default().to_string(),
+                service_name: row.get::<&str, _>("service_name").unwrap_or_default().to_string(),
+                minutes: row.get::<i16, _>("minutes").unwrap_or_default() as u32,
+                start: from_central_offset(starts_at),
+                price_cents: row.get::<i64, _>("price_cents"),
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn staff_blocks(&self, from_date: NaiveDate) -> Result<Vec<TimeBlock>> {
+        let from_tz = to_central_offset(from_date.and_hms_opt(0, 0, 0).unwrap());
+        let mut conn = self.conn().await?;
+        let rows = conn
+            .query(
+                "SELECT block_id, starts_at, ends_at, all_day, reason, note \
+                 FROM hh.time_block \
+                 WHERE ends_at >= @P1 \
+                 ORDER BY starts_at ASC",
+                &[&from_tz],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?;
+
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row_to_time_block(&row)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn staff_block_overlaps(
+        &self,
+        starts_at: NaiveDateTime,
+        ends_at: NaiveDateTime,
+    ) -> Result<Vec<StaffBooking>> {
+        if ends_at <= starts_at {
+            return Err(StoreError::InvalidBlock);
+        }
+        let s_tz = to_central_offset(starts_at);
+        let e_tz = to_central_offset(ends_at);
+        let mut conn = self.conn().await?;
+        let rows = conn
+            .query(
+                "SELECT booking_id, client_id, full_name, service_name, minutes, starts_at, ends_at, \
+                        price_cents, status, source, payment_state, paid_cents, tip_cents, total_cents, paid_at \
+                 FROM hh.v_booking_staff \
+                 WHERE status = 'Booked' AND starts_at < @P2 AND ends_at > @P1 \
+                 ORDER BY starts_at ASC",
+                &[&s_tz, &e_tz],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?;
+
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row_to_staff_booking(&row)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn staff_add_block(
+        &self,
+        starts_at: NaiveDateTime,
+        ends_at: NaiveDateTime,
+        all_day: bool,
+        reason: &str,
+        note: &str,
+        now: NaiveDateTime,
+    ) -> Result<TimeBlock> {
+        if ends_at <= starts_at {
+            return Err(StoreError::InvalidBlock);
+        }
+        let block_id = Uuid::new_v4();
+        let s_tz = to_central_offset(starts_at);
+        let e_tz = to_central_offset(ends_at);
+        let now_tz = to_central_offset(now);
+        let reason_clean = if reason.trim().is_empty() { "Personal" } else { reason.trim() };
+        let note_clean = note.trim();
+        let created_by: Option<Uuid> = None;
+
+        let mut conn = self.conn().await?;
+        let row = conn
+            .query(
+                "INSERT INTO hh.time_block (block_id, starts_at, ends_at, all_day, reason, note, created_at, created_by) \
+                 OUTPUT INSERTED.block_id, INSERTED.starts_at, INSERTED.ends_at, INSERTED.all_day, INSERTED.reason, INSERTED.note \
+                 VALUES (@P1, @P2, @P3, @P4, @P5, @P6, @P7, @P8)",
+                &[&block_id, &s_tz, &e_tz, &all_day, &reason_clean, &note_clean, &now_tz, &created_by],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?
+            .into_iter()
+            .next()
+            .ok_or(StoreError::DatabaseError)?;
+
+        row_to_time_block(&row)
+    }
+
+    pub async fn staff_delete_block(&self, block_id: Uuid) -> Result<()> {
+        let mut conn = self.conn().await?;
+        let res = conn
+            .execute("DELETE FROM hh.time_block WHERE block_id = @P1", &[&block_id])
+            .await
+            .map_err(map_tiberius_err)?;
+        if res.total() == 0 {
+            return Err(StoreError::UnknownBlock);
+        }
+        Ok(())
+    }
+
+    pub async fn staff_schedule(&self) -> Result<ScheduleInfo> {
+        let mut conn = self.conn().await?;
+        let hour_rows = conn
+            .query(
+                "SELECT iso_weekday, opens_at, closes_at, lunch_start, lunch_end \
+                 FROM hh.weekly_hours ORDER BY iso_weekday",
+                &[],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?;
+
+        let mut hours = Vec::with_capacity(hour_rows.len());
+        for row in hour_rows {
+            let iso = row.get::<u8, _>("iso_weekday").unwrap_or(1);
+            let opens_at = row
+                .get::<NaiveTime, _>("opens_at")
+                .map(|t| t.format("%-I:%M %p").to_string())
+                .unwrap_or_default();
+            let closes_at = row
+                .get::<NaiveTime, _>("closes_at")
+                .map(|t| t.format("%-I:%M %p").to_string())
+                .unwrap_or_default();
+            let lunch_start = row
+                .get::<NaiveTime, _>("lunch_start")
+                .map(|t| t.format("%-I:%M %p").to_string());
+            let lunch_end = row
+                .get::<NaiveTime, _>("lunch_end")
+                .map(|t| t.format("%-I:%M %p").to_string());
+            hours.push(WeeklyHourRow {
+                iso_weekday: iso,
+                day_name: iso_weekday_name(iso).to_string(),
+                opens_at,
+                closes_at,
+                lunch_start,
+                lunch_end,
+            });
+        }
+
+        let rules_row = conn
+            .query(
+                "SELECT TOP 1 buffer_minutes, step_minutes, min_notice_minutes, max_advance_days \
+                 FROM hh.booking_rules",
+                &[],
+            )
+            .await
+            .map_err(map_tiberius_err)?
+            .into_first_result()
+            .await
+            .map_err(map_tiberius_err)?
+            .into_iter()
+            .next()
+            .ok_or(StoreError::DatabaseError)?;
+
+        Ok(ScheduleInfo {
+            hours,
+            buffer_minutes: rules_row.get::<i16, _>("buffer_minutes").unwrap_or(15),
+            step_minutes: rules_row.get::<i16, _>("step_minutes").unwrap_or(15),
+            min_notice_minutes: rules_row.get::<i32, _>("min_notice_minutes").unwrap_or(360),
+            max_advance_days: rules_row.get::<i16, _>("max_advance_days").unwrap_or(365),
+        })
+    }
+
     fn map_booking_err(&self, err: tiberius::error::Error) -> StoreError {
         match err {
             tiberius::error::Error::Server(s) => match s.code() {
@@ -547,13 +840,82 @@ impl MssqlStore {
 fn row_to_note(row: &Row) -> Result<Note> {
     let id = row.get::<Uuid, _>("note_id").ok_or(StoreError::DatabaseError)?;
     let client_id = row.get::<Uuid, _>("client_id").ok_or(StoreError::DatabaseError)?;
-    let text = row.get::<&str, _>("note_text").unwrap_or_default().to_string();
+    let text = row.get::<&str, _>("body").unwrap_or_default().to_string();
     let created_at = row
         .get::<DateTime<FixedOffset>, _>("created_at")
         .map(from_central_offset)
         .ok_or(StoreError::DatabaseError)?;
-    let edited_at = row.get::<DateTime<FixedOffset>, _>("updated_at").map(from_central_offset);
+    let edited_at = row.get::<DateTime<FixedOffset>, _>("edited_at").map(from_central_offset);
     Ok(Note { id, client_id, text, created_at, edited_at })
+}
+
+fn row_to_staff_booking(row: &Row) -> Result<StaffBooking> {
+    let id = row.get::<Uuid, _>("booking_id").ok_or(StoreError::DatabaseError)?;
+    let client_id = row.get::<Uuid, _>("client_id").ok_or(StoreError::DatabaseError)?;
+    let starts_at = row
+        .get::<DateTime<FixedOffset>, _>("starts_at")
+        .map(from_central_offset)
+        .ok_or(StoreError::DatabaseError)?;
+    let ends_at = row
+        .get::<DateTime<FixedOffset>, _>("ends_at")
+        .map(from_central_offset)
+        .ok_or(StoreError::DatabaseError)?;
+    let pay_str = row.get::<&str, _>("payment_state").unwrap_or("Unpaid");
+    let payment = if pay_str.eq_ignore_ascii_case("Paid") {
+        PaymentStatus::Paid
+    } else {
+        PaymentStatus::Unpaid
+    };
+    Ok(StaffBooking {
+        id,
+        client_id,
+        client_name: row.get::<&str, _>("full_name").unwrap_or_default().to_string(),
+        service_name: row.get::<&str, _>("service_name").unwrap_or_default().to_string(),
+        minutes: row.get::<i16, _>("minutes").unwrap_or_default() as u32,
+        start: starts_at,
+        end: ends_at,
+        price_cents: row.get::<i64, _>("price_cents"),
+        status: row.get::<&str, _>("status").unwrap_or_default().to_string(),
+        source: row.get::<&str, _>("source").unwrap_or_default().to_string(),
+        payment,
+        paid_cents: row.get::<i64, _>("paid_cents"),
+        tip_cents: row.get::<i64, _>("tip_cents"),
+        total_cents: row.get::<i64, _>("total_cents"),
+        paid_at: row.get::<DateTime<FixedOffset>, _>("paid_at").map(from_central_offset),
+    })
+}
+
+fn row_to_time_block(row: &Row) -> Result<TimeBlock> {
+    let id = row.get::<Uuid, _>("block_id").ok_or(StoreError::DatabaseError)?;
+    let starts_at = row
+        .get::<DateTime<FixedOffset>, _>("starts_at")
+        .map(from_central_offset)
+        .ok_or(StoreError::DatabaseError)?;
+    let ends_at = row
+        .get::<DateTime<FixedOffset>, _>("ends_at")
+        .map(from_central_offset)
+        .ok_or(StoreError::DatabaseError)?;
+    Ok(TimeBlock {
+        id,
+        starts_at,
+        ends_at,
+        all_day: row.get::<bool, _>("all_day").unwrap_or(false),
+        reason: row.get::<&str, _>("reason").unwrap_or_default().to_string(),
+        note: row.get::<&str, _>("note").unwrap_or_default().to_string(),
+    })
+}
+
+fn iso_weekday_name(iso: u8) -> &'static str {
+    match iso {
+        1 => "Monday",
+        2 => "Tuesday",
+        3 => "Wednesday",
+        4 => "Thursday",
+        5 => "Friday",
+        6 => "Saturday",
+        7 => "Sunday",
+        _ => "Unknown",
+    }
 }
 
 fn clean_note(text: &str) -> Result<String> {
@@ -583,7 +945,55 @@ fn from_central_offset(dt: DateTime<FixedOffset>) -> NaiveDateTime {
 fn map_tiberius_err(err: tiberius::error::Error) -> StoreError {
     match err {
         tiberius::error::Error::Io { .. } => StoreError::DatabaseUnavailable,
-        tiberius::error::Error::Server(_) => StoreError::DatabaseError,
+        tiberius::error::Error::Server(s) => {
+            eprintln!("[mssql] SQL error {}: {}", s.code(), s.message());
+            StoreError::DatabaseError
+        }
         _ => StoreError::DatabaseUnavailable,
+    }
+}
+
+#[cfg(test)]
+mod db_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "inspect live hh schema"]
+    async fn inspect_hh_schema() {
+        let env_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env");
+        let _ = dotenvy::from_path(&env_path);
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+        let store = MssqlStore::connect(MssqlConfig {
+            database_url: url,
+            website_url: "https://healinghideaway.local".into(),
+            allow_unpriced: true,
+        })
+        .await
+        .expect("connect");
+        let mut conn = store.conn().await.expect("conn");
+        let rows = conn
+            .query(
+                "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE \
+                 FROM INFORMATION_SCHEMA.COLUMNS \
+                 WHERE TABLE_SCHEMA = 'hh' \
+                 ORDER BY TABLE_NAME, ORDINAL_POSITION",
+                &[],
+            )
+            .await
+            .unwrap()
+            .into_first_result()
+            .await
+            .unwrap();
+        let mut cur = String::new();
+        for r in rows {
+            let t = r.get::<&str, _>("TABLE_NAME").unwrap_or_default();
+            let c = r.get::<&str, _>("COLUMN_NAME").unwrap_or_default();
+            let dt = r.get::<&str, _>("DATA_TYPE").unwrap_or_default();
+            if t != cur {
+                cur = t.to_string();
+                println!("\n[{cur}]");
+            }
+            println!("  {c}: {dt}");
+        }
     }
 }
